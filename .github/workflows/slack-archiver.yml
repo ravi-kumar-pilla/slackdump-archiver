@@ -19,14 +19,14 @@ on:
         required: false
         type: string
 
-env:
-  SLACK_TOKEN: ${{ secrets.SLACK_TOKEN }}      # Bot User OAuth Token (xoxb-...)
-  SLACK_WORKSPACE: ${{ env.SLACK_WORKSPACE }}  # Required
-  SLACK_CHANNELS: ${{ env.SLACK_CHANNELS }}    # Optional - specific channel ids to archive
-
 jobs:
   archive-slack:
     runs-on: ubuntu-latest
+    environment: 'kedro'
+    env:
+      SLACK_TOKEN: ${{ secrets.SLACK_TOKEN }}         # Bot User OAuth Token (xoxb-...)
+      SLACK_WORKSPACE: ${{ vars.SLACK_WORKSPACE }}    # Required
+      SLACK_CHANNELS: ${{ vars.SLACK_CHANNELS }}      # Optional - specific channel ids to archive
     
     steps:
     - name: Checkout code
@@ -59,13 +59,15 @@ jobs:
     - name: Create archives directory
       run: mkdir -p archives
     
-    - name: Run Slack archiver
+    - name: Print environment variables
       run: |
-        # Set workspace and channels from inputs if provided
-        python slack_archiver.py
-      
-      env:
-        DATE_ARG: ${{ github.event.inputs.date && format('-d {0}', github.event.inputs.date) || '' }}
+        echo "Environment variables being used:"
+        echo "SLACK_TOKEN: ${SLACK_TOKEN:0:5}***"
+        echo "SLACK_WORKSPACE: $SLACK_WORKSPACE"
+        echo "SLACK_CHANNELS: $SLACK_CHANNELS"
+    
+    - name: Run Slack archiver
+      run: python slack_archiver.py
     
     - name: Upload archive artifacts
       if: always()
