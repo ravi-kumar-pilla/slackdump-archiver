@@ -62,9 +62,9 @@ jobs:
     - name: Run Slack archiver
       run: |
         # Set workspace and channels from inputs if provided
-        export SLACK_WORKSPACE="${{ github.event.inputs.workspace || env.SLACK_WORKSPACE }}"
-        export SLACK_CHANNELS="${{ github.event.inputs.channels || env.SLACK_CHANNELS }}"
-        
+        export SLACK_WORKSPACE="${{ github.event.inputs.workspace || secrets.SLACK_WORKSPACE }}"
+        export SLACK_CHANNELS="${{ github.event.inputs.channels || secrets.SLACK_CHANNELS }}"
+        export SLACK_TOKEN="${{secrets.SLACK_TOKEN}}""
         python slack_archiver.py
       
       env:
