@@ -10,6 +10,14 @@ on:
         description: 'Date to archive (YYYY-MM-DD, defaults to today)'
         required: false
         type: string
+      time_from:
+        description: 'Start time for date range (YYYY-MM-DDTHH:MM:SS format)'
+        required: false
+        type: string
+      time_to:
+        description: 'End time for date range (YYYY-MM-DDTHH:MM:SS format, inclusive)'
+        required: false
+        type: string
       workspace:
         description: 'Slack workspace name'
         required: false
@@ -24,9 +32,9 @@ jobs:
     runs-on: ubuntu-latest
     environment: 'kedro'
     env:
-      SLACK_TOKEN: ${{ secrets.SLACK_TOKEN }}         # Bot User OAuth Token (xoxb-...)
-      SLACK_WORKSPACE: ${{ vars.SLACK_WORKSPACE }}    # Required
-      SLACK_CHANNELS: ${{ vars.SLACK_CHANNELS }}      # Optional - specific channel ids to archive
+      SLACK_TOKEN: ${{ secrets.SLACK_TOKEN }}                                           # Bot User OAuth Token (xoxb-...)
+      SLACK_WORKSPACE: ${{ github.event.inputs.workspace || vars.SLACK_WORKSPACE }}    # Required - input overrides variable
+      SLACK_CHANNELS: ${{ github.event.inputs.channels || vars.SLACK_CHANNELS }}       # Optional - input overrides variable
     
     steps:
     - name: Checkout code
@@ -77,7 +85,19 @@ jobs:
         fi
     
     - name: Run Slack archiver
-      run: python slack_archiver.py
+      run: |
+        # Build command based on inputs (precedence: date > time_from/time_to > today)
+        if [ -n "${{ github.event.inputs.date }}" ]; then
+          echo "Archiving specific date: ${{ github.event.inputs.date }}"
+          python slack_archiver.py -d "${{ github.event.inputs.date }}"
+        elif [ -n "${{ github.event.inputs.time_from }}" ] && [ -n "${{ github.event.inputs.time_to }}" ]; then
+          echo "Archiving date range: ${{ github.event.inputs.time_from }} to ${{ github.event.inputs.time_to }}"
+          python slack_archiver.py --time-from "${{ github.event.inputs.time_from }}" --time-to "${{ github.event.inputs.time_to }}"
+        else
+          TODAY=$(date +%Y-%m-%d)
+          echo "Archiving today's date: $TODAY"
+          python slack_archiver.py
+        fi
     
     - name: Upload archive artifacts
       if: always()

@@ -238,13 +238,23 @@ class SlackArchiver:
         
         return []
 
-    def archive_channels(self, channels: List[str], date: str) -> bool:
-        """Archive multiple channels for a given date using slackdump archive"""
+    def archive_channels(self, channels: List[str], date: str = None, time_from: str = None, time_to: str = None) -> bool:
+        """Archive multiple channels for a given date or time range using slackdump archive"""
         try:
-            # Calculate date range 
-            target_date = datetime.strptime(date, "%Y-%m-%d")
-            start_time = target_date.strftime("%Y-%m-%dT00:00:00")
-            end_time = (target_date + timedelta(days=1)).strftime("%Y-%m-%dT00:00:00")
+            # Determine time range
+            if time_from and time_to:
+                # Use provided time range
+                start_time = time_from
+                end_time = time_to
+                date_label = f"{time_from} to {time_to}"
+            elif date:
+                # Calculate date range from single date (full day)
+                target_date = datetime.strptime(date, "%Y-%m-%d")
+                start_time = target_date.strftime("%Y-%m-%dT00:00:00")
+                end_time = (target_date + timedelta(days=1)).strftime("%Y-%m-%dT00:00:00")
+                date_label = date
+            else:
+                raise ValueError("Either --date or both --time-from and --time-to must be provided")
                  
             # Only include channels that haven't been processed yet
             unprocessed_channels = []
@@ -253,15 +263,16 @@ class SlackArchiver:
                     unprocessed_channels.append(channel)
             
             if not unprocessed_channels:
-                self.logger.info("All channels already processed for this date")
+                self.logger.info(f"All channels already processed for {date_label}")
                 return True
             
-            self.logger.info(f"Archiving {len(unprocessed_channels)} channels for {date}")
+            self.logger.info(f"Archiving {len(unprocessed_channels)} channels for {date_label}")
             
             # Run slackdump archive with channel IDs directly
+            output_file = f"{date}.sqlite" if date else f"{time_from.replace(':', '-').replace('T', '_')}_to_{time_to.replace(':', '-').replace('T', '_')}.sqlite"
             args = [
                 "archive",
-                "-o", str(self.output_dir / f"{date}.sqlite"),
+                "-o", str(self.output_dir / output_file),
                 "-time-from", start_time,
                 "-time-to", end_time
             ] + unprocessed_channels
@@ -273,11 +284,11 @@ class SlackArchiver:
                 for channel in unprocessed_channels:
                     if channel not in self.checkpoint.get("processed_channels", []):
                         self.checkpoint.setdefault("processed_channels", []).append(channel)
-                self.logger.info(f"Successfully archived channels: {unprocessed_channels}")
+                self.logger.info(f"Successfully archived channels for {date_label}: {unprocessed_channels}")
                 self._save_checkpoint()
                 return True
             else:
-                self.logger.error(f"Failed to archive channels: {result.stderr}")
+                self.logger.error(f"Failed to archive channels for {date_label}: {result.stderr}")
                 # Mark all channels as failed for now (could be more granular)
                 for channel in unprocessed_channels:
                     if channel not in self.checkpoint.get("failed_channels", []):
@@ -289,20 +300,26 @@ class SlackArchiver:
             self.logger.error(f"Error during archive operation: {e}")
             return False
 
-    def archive_conversations(self, target_date: Optional[str] = None) -> bool:
-        """Archive all conversations from today (or specified date)"""
-        if target_date is None:
+    def archive_conversations(self, target_date: Optional[str] = None, time_from: Optional[str] = None, time_to: Optional[str] = None) -> bool:
+        """Archive all conversations from today (or specified date or time range)"""
+        # Determine date label for checkpoint and logging
+        if time_from and time_to:
+            date_label = f"{time_from} to {time_to}"
+        elif target_date is None:
             target_date = datetime.now().strftime("%Y-%m-%d")
+            date_label = target_date
+        else:
+            date_label = target_date
         
-        self.logger.info(f"Starting archive for date: {target_date}")
+        self.logger.info(f"Starting archive for: {date_label}")
         
-        # Check if we already completed this date
-        if self.checkpoint.get("last_successful_date") == target_date:
-            self.logger.info(f"Date {target_date} already completed successfully")
+        # Check if we already completed this date/range
+        if self.checkpoint.get("last_successful_date") == date_label:
+            self.logger.info(f"Range {date_label} already completed successfully")
             return True
         
-        # Reset processed channels for new date
-        if self.checkpoint.get("last_successful_date") != target_date:
+        # Reset processed channels for new date/range
+        if self.checkpoint.get("last_successful_date") != date_label:
             self.checkpoint["processed_channels"] = []
             self._save_checkpoint()
         
@@ -315,15 +332,15 @@ class SlackArchiver:
         self.logger.info(f"Found {len(channels)} channels to process")
         
         # Archive
-        success = self.archive_channels(channels, target_date)
+        success = self.archive_channels(channels, date=target_date, time_from=time_from, time_to=time_to)
         
         if success:
-            self.checkpoint["last_successful_date"] = target_date
+            self.checkpoint["last_successful_date"] = date_label
             self._save_checkpoint()
-            self.logger.info(f"Successfully completed archive for {target_date}")
+            self.logger.info(f"Successfully completed archive for {date_label}")
             return True
         else:
-            self.logger.warning(f"Archive operation failed for {target_date}")
+            self.logger.warning(f"Archive operation failed for {date_label}")
             return False
 
     def cleanup_old_archives(self, days_to_keep: int = 30):
@@ -350,6 +367,86 @@ class SlackArchiver:
                     self.logger.error(f"Failed to remove {file_path}: {e}")
 
 
+def validate_arguments(args):
+    """Validate command-line arguments for date/time and other parameters"""
+    errors = []
+    
+    try:
+        # 1. Validate date/time arguments
+        if args.date:
+            # Validate date format
+            try:
+                datetime.strptime(args.date, "%Y-%m-%d")
+            except ValueError:
+                errors.append(f"Invalid date format '{args.date}'. Use YYYY-MM-DD format.")
+            # Ignore time_from and time_to if date is provided
+            args.time_from = None
+            args.time_to = None
+        else:
+            # Validate time range if provided
+            if args.time_from or args.time_to:
+                if not args.time_from or not args.time_to:
+                    errors.append("Both --time-from and --time-to must be provided together.")
+                    errors.append("  --time-from: Start time (YYYY-MM-DDTHH:MM:SS)")
+                    errors.append("  --time-to: End time (YYYY-MM-DDTHH:MM:SS)")
+                else:
+                    # Validate time format
+                    try:
+                        time_from_dt = datetime.fromisoformat(args.time_from)
+                        time_to_dt = datetime.fromisoformat(args.time_to)
+                    except ValueError as e:
+                        errors.append(f"Invalid time format. Use YYYY-MM-DDTHH:MM:SS format.")
+                        errors.append(f"  Details: {e}")
+                    
+                    if not errors:  # Only proceed if format is valid
+                        # Validate time_to is not in the future (max today)
+                        now = datetime.now()
+                        if time_to_dt > now:
+                            errors.append(f"Error: End time (--time-to) cannot be in the future.")
+                            errors.append(f"  Provided: {args.time_to}")
+                            errors.append(f"  Current: {now.isoformat()}")
+                        
+                        # Validate time_from is before time_to
+                        if time_from_dt >= time_to_dt:
+                            errors.append(f"Start time (--time-from) must be before end time (--time-to).")
+                            errors.append(f"  From: {args.time_from}")
+                            errors.append(f"  To: {args.time_to}")
+        
+        # 2. Validate output directory
+        if args.output:
+            output_path = Path(args.output)
+            # Check if parent directory exists
+            if not output_path.parent.exists():
+                errors.append(f"Output parent directory does not exist: {output_path.parent}")
+            # Check if we have write permissions
+            if output_path.exists() and not os.access(output_path, os.W_OK):
+                errors.append(f"No write permission for output directory: {args.output}")
+        
+        # 3. Validate cleanup days
+        if args.cleanup:
+            if args.cleanup < 0:
+                errors.append(f"Cleanup days must be non-negative, got: {args.cleanup}")
+            if args.cleanup == 0:
+                errors.append("Warning: cleanup days is 0, this will delete all archives immediately")
+        
+        # 4. Validate channels format
+        if args.channels:
+            for channel in args.channels:
+                if not channel.startswith('C'):
+                    errors.append(f"Channel ID should start with 'C', got: {channel}")
+                if len(channel) < 9:
+                    errors.append(f"Channel ID seems too short, got: {channel} (expected length >= 9)")
+        
+        # Return errors if any
+        if errors:
+            return False, errors
+        
+        return True, []
+    
+    except Exception as e:
+        return False, [f"Unexpected error during validation: {e}"]
+
+
 def main():
     # Load .env file if dotenv is available
     if load_dotenv:
@@ -358,6 +455,8 @@ def main():
     parser = argparse.ArgumentParser(description="Archive Slack conversations using slackdump")
     parser.add_argument("workspace", nargs="?", help="Slack workspace name (optional if SLACK_WORKSPACE env var is set)")
     parser.add_argument("-d", "--date", help="Date to archive (YYYY-MM-DD, defaults to today)")
+    parser.add_argument("--time-from", help="Start time for archive range (YYYY-MM-DDTHH:MM:SS format)")
+    parser.add_argument("--time-to", help="End time for archive range (YYYY-MM-DDTHH:MM:SS format, inclusive)")
     parser.add_argument("-o", "--output", default="archives", help="Output directory")
     parser.add_argument("--cleanup", type=int, help="Remove archives older than N days")
     parser.add_argument("--auth", choices=["env", "browser"], default="env", 
@@ -366,6 +465,14 @@ def main():
     parser.add_argument("--list-channels", action="store_true", help="List all channels and exit")
     
     args = parser.parse_args()
+    
+    # Validate arguments
+    is_valid, validation_errors = validate_arguments(args)
+    if not is_valid:
+        print("Argument Validation Errors:")
+        for error in validation_errors:
+            print(f"  {error}")
+        sys.exit(1)
     
     # Check if slackdump is installed and find its path
     slackdump_path = None
@@ -416,7 +523,7 @@ def main():
         sys.exit(1)
     
     # Archive
-    success = archiver.archive_conversations(args.date)
+    success = archiver.archive_conversations(args.date, args.time_from, args.time_to)
     
     if success:
         print(f"Archive completed successfully for {args.date or 'today'}")

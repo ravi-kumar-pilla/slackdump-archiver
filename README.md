@@ -34,8 +34,14 @@ python slack_archiver.py your-workspace-name
 # Archive specific date
 python slack_archiver.py your-workspace-name -d 2024-01-15
 
+# Archive date range (inclusive)
+python slack_archiver.py your-workspace-name --time-from 2024-01-01T00:00:00 --time-to 2024-01-31T23:59:59
+
 # Archive specific channels only
 python slack_archiver.py your-workspace-name --channels C03RKP2LW62 C03RKP2LW64
+
+# Archive specific channels for a date range
+python slack_archiver.py your-workspace-name --time-from 2024-01-01T00:00:00 --time-to 2024-01-31T23:59:59 --channels C03RKP2LW62 C03RKP2LW64
 
 # Custom output directory
 python slack_archiver.py your-workspace-name -o /path/to/archives
@@ -51,6 +57,63 @@ python slack_archiver.py
 
 # Cleanup old archives (keep last 30 days)
 python slack_archiver.py your-workspace-name --cleanup 30
+```
+
+### Argument Precedence
+
+When multiple time-related arguments are provided, the following precedence applies:
+
+1. **`--date`** (highest priority) - Archives a single date
+2. **`--time-from` and `--time-to`** - Archives a date range (inclusive)
+3. **No arguments** (default) - Archives today
+
+**Example:**
+```bash
+# If both --date and --time-from/--time-to are provided, --date takes precedence
+python slack_archiver.py -d 2024-01-15 --time-from 2024-01-01T00:00:00 --time-to 2024-01-31T23:59:59
+# Result: Archives only 2024-01-15, ignoring the time range
+```
+
+### Argument Validation
+
+The script includes comprehensive validation:
+
+**Date/Time Validation:**
+- `--date` format must be `YYYY-MM-DD`
+- `--time-from` and `--time-to` format must be `YYYY-MM-DDTHH:MM:SS`
+- Both `--time-from` and `--time-to` must be provided together (can't use just one)
+- `--time-to` cannot be in the future (max: today)
+- `--time-from` must be before `--time-to`
+
+**Channel Validation:**
+- Channel IDs must start with 'C'
+- Channel IDs must be at least 9 characters long
+
+**Output Directory Validation:**
+- Parent directory must exist
+- Must have write permissions
+
+**Cleanup Validation:**
+- Cleanup days must be non-negative
+- Warning if cleanup is 0 (would delete all archives)
+
+**Examples:**
+```bash
+# Valid
+python slack_archiver.py -d 2025-12-01
+python slack_archiver.py --time-from 2025-11-01T00:00:00 --time-to 2025-12-02T23:59:59
+
+# Invalid - missing time-to
+python slack_archiver.py --time-from 2025-11-01T00:00:00
+
+# Invalid - time-to in future
+python slack_archiver.py --time-from 2025-12-01T00:00:00 --time-to 2025-12-05T00:00:00
+
+# Invalid - invalid date format
+python slack_archiver.py -d 2025/12/01
+
+# Invalid - time-from after time-to
+python slack_archiver.py --time-from 2025-12-02T00:00:00 --time-to 2025-12-01T00:00:00
 ```
 
 ## GitHub Actions Setup
@@ -98,8 +161,35 @@ Choose **ONE** of these authentication methods:
 ### Workflow Triggers
 
 The GitHub Action runs:
-- **Automatically**: Daily at 11:30 PM UTC
-- **Manually**: Via workflow_dispatch with optional date/workspace parameters
+- **Automatically**: Daily at 11:30 PM UTC (when enabled)
+- **Manually**: Via workflow_dispatch with optional date/workspace/time range parameters
+
+### GitHub Actions Input Precedence
+
+When running the workflow manually with inputs, the same precedence applies:
+
+1. **`date` input** (highest priority) - Archives a single date
+2. **`time_from` and `time_to` inputs** - Archives a date range (both required)
+3. **No inputs** (default) - Archives today using default workspace and channels from variables
+
+**Example manual runs:**
+
+```bash
+# Archive specific date
+# Input: date = 2025-12-01
+
+# Archive date range
+# Input: time_from = 2025-11-01T00:00:00
+# Input: time_to = 2025-12-02T23:59:59
+
+# Archive today with custom workspace
+# Input: workspace = my-workspace
+
+# Archive specific channels for a date range
+# Input: time_from = 2025-11-01T00:00:00
+# Input: time_to = 2025-12-02T23:59:59
+# Input: channels = C03RKP2LW62,C03RKP2LW64
+```
 
 ## Checkpoint Mechanism
 
@@ -122,7 +212,9 @@ Checkpoint data is stored in `archives/checkpoint.json`:
 
 Archives are saved as sqlite db:
 - **Format**: sqlite
-- **Naming**: `YYYY-MM-DD.sqlite`
+- **Naming**: 
+  - Single date: `YYYY-MM-DD.sqlite`
+  - Date range: `YYYY-MM-DD_HH-MM-SS_to_YYYY-MM-DD_HH-MM-SS.sqlite`
 - **Location**: `archives/` directory
 - **Retention**: Configurable cleanup (default: 30 days)
 
