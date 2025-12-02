@@ -46,14 +46,6 @@ jobs:
         chmod +x /usr/local/bin/slackdump
         slackdump version
     
-    - name: Cache slackdump workspace
-      uses: actions/cache@v4
-      with:
-        path: ~/.slackdump
-        key: slackdump-workspace-${{ runner.os }}
-        restore-keys: |
-          slackdump-workspace-${{ runner.os }}-
-    
     - name: Cache archives directory
       uses: actions/cache@v4
       with:
@@ -76,19 +68,13 @@ jobs:
     
     - name: Initialize slackdump workspace
       run: |
-        # Check if workspace directory exists in cache
-        if [ -d "$HOME/.slackdump/workspaces/$SLACK_WORKSPACE" ]; then
-          echo "Workspace '$SLACK_WORKSPACE' found in cache."
-        elif slackdump workspace list | grep -q "$SLACK_WORKSPACE"; then
-          echo "Workspace '$SLACK_WORKSPACE' already exists."
-        else
+        # Check if workspace exists, if not create it
+        if ! slackdump workspace list | grep -q "$SLACK_WORKSPACE"; then
           echo "Workspace '$SLACK_WORKSPACE' not found. Creating new workspace..."
           slackdump workspace new "$SLACK_WORKSPACE"
+        else
+          echo "Workspace '$SLACK_WORKSPACE' found."
         fi
-        
-        # Verify workspace was initialized
-        echo "Available workspaces:"
-        slackdump workspace list
     
     - name: Run Slack archiver
       run: python slack_archiver.py
