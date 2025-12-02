@@ -1,0 +1,141 @@
+name: Slack Archive Daily
+
+on:
+  schedule:
+    # Run daily at 2 AM UTC (adjust timezone as needed)
+    - cron: '0 2 * * *'
+  workflow_dispatch: # Allow manual triggers
+    inputs:
+      date:
+        description: 'Date to archive (YYYY-MM-DD, defaults to today)'
+        required: false
+        type: string
+      workspace:
+        description: 'Slack workspace name'
+        required: false
+        type: string
+      channels:
+        description: 'Specific channels to archive (comma-separated)'
+        required: false
+        type: string
+
+env:
+  # Authentication: Set either SLACK_TOKEN (recommended) OR SLACK_COOKIE
+  SLACK_TOKEN: ${{ secrets.SLACK_TOKEN }}       # Bot User OAuth Token (xoxb-...)
+  SLACK_COOKIE: ${{ secrets.SLACK_COOKIE }}     # Session cookie (d cookie) - alternative
+  
+  # Configuration
+  SLACK_WORKSPACE: ${{ secrets.SLACK_WORKSPACE }}  # Required
+  SLACK_CHANNELS: ${{ secrets.SLACK_CHANNELS }}    # Optional - specific channel ids to archive
+
+jobs:
+  archive-slack:
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    
+    - name: Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.9'
+    
+    - name: Install slackdump
+      run: |
+        # Download and install slackdump
+        wget -O slackdump.tar.gz https://github.com/rusq/slackdump/releases/latest/download/slackdump_Linux_x86_64.tar.gz
+        tar -xzf slackdump.tar.gz
+        sudo mv slackdump /usr/local/bin/
+        chmod +x /usr/local/bin/slackdump
+        slackdump --version
+    
+    - name: Cache archives directory
+      uses: actions/cache@v3
+      with:
+        path: |
+          archives/
+          !archives/*.zip
+        key: slack-archives-${{ runner.os }}-${{ hashFiles('archives/checkpoint.json') }}
+        restore-keys: |
+          slack-archives-${{ runner.os }}-
+    
+    - name: Create archives directory
+      run: mkdir -p archives
+    
+    - name: Run Slack archiver
+      run: |
+        # Set workspace and channels from inputs if provided
+        export SLACK_WORKSPACE="${{ github.event.inputs.workspace || env.SLACK_WORKSPACE }}"
+        export SLACK_CHANNELS="${{ github.event.inputs.channels || env.SLACK_CHANNELS }}"
+        
+        python slack_archiver.py \
+          ${DATE_ARG} \
+          --output archives
+      env:
+        DATE_ARG: ${{ github.event.inputs.date && format('-d {0}', github.event.inputs.date) || '' }}
+    
+    - name: Upload archive artifacts
+      if: always()
+      uses: actions/upload-artifact@v3
+      with:
+        name: slack-archives-${{ github.run_number }}
+        path: |
+          archives/*.zip
+          archives/archiver.log
+          archives/checkpoint.json
+        retention-days: 30
+    
+    - name: Upload to cloud storage (optional)
+      if: success()
+      env:
+        AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        AWS_DEFAULT_REGION: ${{ secrets.AWS_DEFAULT_REGION }}
+        S3_BUCKET: ${{ secrets.S3_BUCKET }}
+      run: |
+        if [ -n "$AWS_ACCESS_KEY_ID" ] && [ -n "$S3_BUCKET" ]; then
+          echo "Setting up AWS CLI..."
+          pip install awscli
+          
+          # Upload new archives to S3
+          for file in archives/*.zip; do
+            if [ -f "$file" ]; then
+              filename=$(basename "$file")
+              echo "Uploading $filename to S3..."
+              aws s3 cp "$file" "s3://$S3_BUCKET/slack-archives/$filename"
+            fi
+          done
+          
+          # Upload checkpoint and logs
+          aws s3 cp archives/checkpoint.json "s3://$S3_BUCKET/slack-archives/checkpoint.json"
+          aws s3 cp archives/archiver.log "s3://$S3_BUCKET/slack-archives/logs/archiver-$(date +%Y%m%d).log"
+        else
+          echo "AWS credentials or S3 bucket not configured, skipping cloud upload"
+        fi
+    
+    - name: Cleanup old local files
+      run: |
+        python slack_archiver.py "${{ github.event.inputs.workspace || env.SLACK_WORKSPACE }}" --cleanup 7
+    
+    - name: Archive status summary
+      if: always()
+      run: |
+        echo "## Archive Summary" >> $GITHUB_STEP_SUMMARY
+        echo "- Workspace: ${{ github.event.inputs.workspace || env.SLACK_WORKSPACE }}" >> $GITHUB_STEP_SUMMARY
+        echo "- Date: ${{ github.event.inputs.date || 'today' }}" >> $GITHUB_STEP_SUMMARY
+        
+        if [ -f "archives/checkpoint.json" ]; then
+          echo "- Status: $(cat archives/checkpoint.json | jq -r '.last_successful_date // "In Progress"')" >> $GITHUB_STEP_SUMMARY
+          echo "- Processed Channels: $(cat archives/checkpoint.json | jq '.processed_channels | length')" >> $GITHUB_STEP_SUMMARY
+          echo "- Failed Channels: $(cat archives/checkpoint.json | jq '.failed_channels | length')" >> $GITHUB_STEP_SUMMARY
+          echo "- API Calls Made: $(cat archives/checkpoint.json | jq '.total_api_calls // 0')" >> $GITHUB_STEP_SUMMARY
+        fi
+        
+        if [ -f "archives/archiver.log" ]; then
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Recent Log Entries" >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          tail -20 archives/archiver.log >> $GITHUB_STEP_SUMMARY || echo "No log entries" >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+        fi
