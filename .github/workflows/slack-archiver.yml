@@ -20,9 +20,9 @@ on:
         type: string
 
 env:
-  SLACK_TOKEN: ${{ secrets.SLACK_TOKEN }}       # Bot User OAuth Token (xoxb-...)
-  SLACK_WORKSPACE: ${{ secrets.SLACK_WORKSPACE }}  # Required
-  SLACK_CHANNELS: ${{ secrets.SLACK_CHANNELS }}    # Optional - specific channel ids to archive
+  SLACK_TOKEN: ${{ secrets.SLACK_TOKEN }}      # Bot User OAuth Token (xoxb-...)
+  SLACK_WORKSPACE: ${{ env.SLACK_WORKSPACE }}  # Required
+  SLACK_CHANNELS: ${{ env.SLACK_CHANNELS }}    # Optional - specific channel ids to archive
 
 jobs:
   archive-slack:
@@ -62,9 +62,6 @@ jobs:
     - name: Run Slack archiver
       run: |
         # Set workspace and channels from inputs if provided
-        export SLACK_WORKSPACE="${{ github.event.inputs.workspace || secrets.SLACK_WORKSPACE }}"
-        export SLACK_CHANNELS="${{ github.event.inputs.channels || secrets.SLACK_CHANNELS }}"
-        export SLACK_TOKEN="${{secrets.SLACK_TOKEN}}""
         python slack_archiver.py
       
       env:
