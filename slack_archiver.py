@@ -97,29 +97,15 @@ class SlackArchiver:
     def _check_auth_status(self) -> bool:
         """Check if authentication is working"""
         try:
-            result = self._run_slackdump_command(["list", "channels", "-q", "-b"])
+            result = subprocess.run(
+                [SLACKDUMP_PATH, "workspace", "list"],
+                capture_output=True,
+                text=True,
+                timeout=30
+            )
             return result.returncode == 0
         except Exception as e:
             self.logger.error(f"Auth check failed: {e}")
-            return False
-
-    def _perform_auth(self) -> bool:
-        """Perform authentication with Slack"""
-        try:
-            if self.auth_method == "browser":
-                # For browser auth, we need to run the auth command interactively
-                self.logger.info("Starting browser-based authentication...")
-                global SLACKDUMP_PATH
-                result = subprocess.run(
-                    [SLACKDUMP_PATH, "workspace", "add", self.workspace],
-                    timeout=300
-                )
-                return result.returncode == 0
-            else:
-                # For token/cookie auth, test if it's working
-                return self._check_auth_status()
-        except Exception as e:
-            self.logger.error(f"Authentication failed: {e}")
             return False
 
     def _load_checkpoint(self) -> Dict:
@@ -199,14 +185,20 @@ class SlackArchiver:
                 else:
                     self.logger.warning(f"Command failed (attempt {attempt + 1}): {result.stderr}")
                     
-                    if "rate limit" in result.stderr.lower() or "too many requests" in result.stderr.lower():
+                    # Authentication errors are not retryable - fail immediately
+                    if "authentication" in result.stderr.lower() or "unauthorized" in result.stderr.lower() or "auth error" in result.stderr.lower():
+                        self.logger.error("Authentication error detected. Please check your credentials and workspace configuration.")
+                        raise subprocess.CalledProcessError(result.returncode, cmd, result.stdout, result.stderr)
+                    
+                    # Rate limit errors - wait and retry
+                    elif "rate limit" in result.stderr.lower() or "too many requests" in result.stderr.lower():
                         wait_time = self._handle_rate_limit(result.stderr)
                         if attempt < retries - 1:  # Don't wait on last attempt
                             time.sleep(wait_time)
-                    elif "authentication" in result.stderr.lower() or "unauthorized" in result.stderr.lower():
-                        self.logger.error("Authentication error detected. Please check your credentials.")
-                        if not self._perform_auth():
+                        else:
                             raise subprocess.CalledProcessError(result.returncode, cmd, result.stdout, result.stderr)
+                    
+                    # Other errors - retry with exponential backoff
                     elif attempt == retries - 1:
                         raise subprocess.CalledProcessError(result.returncode, cmd, result.stdout, result.stderr)
                         
@@ -214,6 +206,9 @@ class SlackArchiver:
                 self.logger.warning(f"Command timeout (attempt {attempt + 1})")
                 if attempt == retries - 1:
                     raise
+            except subprocess.CalledProcessError:
+                # Re-raise immediately for authentication errors
+                raise
             except Exception as e:
                 self.logger.error(f"Unexpected error (attempt {attempt + 1}): {e}")
                 if attempt == retries - 1:
@@ -231,7 +226,7 @@ class SlackArchiver:
         if self.channels_filter:
             self.logger.info(f"Resolving specified channels: {self.channels_filter}")
             return self.channels_filter
-
+    
         # Otherwise, query Slack for all channels
         # TODO
         # self.logger.info("No specific channels specified, fetching all channels from Slack")
@@ -240,6 +235,8 @@ class SlackArchiver:
         # except Exception as e:
         #     self.logger.error(f"Failed to get channels: {e}")
         #     return []
+        
+        return []
 
     def archive_channels(self, channels: List[str], date: str) -> bool:
         """Archive multiple channels for a given date using slackdump archive"""

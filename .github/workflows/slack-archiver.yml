@@ -66,6 +66,16 @@ jobs:
         echo "SLACK_WORKSPACE: $SLACK_WORKSPACE"
         echo "SLACK_CHANNELS: $SLACK_CHANNELS"
     
+    - name: Initialize slackdump workspace
+      run: |
+        # Check if workspace exists, if not create it
+        if ! slackdump workspace list | grep -q "$SLACK_WORKSPACE"; then
+          echo "Workspace '$SLACK_WORKSPACE' not found. Creating new workspace..."
+          slackdump workspace new "$SLACK_WORKSPACE"
+        else
+          echo "Workspace '$SLACK_WORKSPACE' found."
+        fi
+    
     - name: Run Slack archiver
       run: python slack_archiver.py
     
