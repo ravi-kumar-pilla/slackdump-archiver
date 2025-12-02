@@ -85,9 +85,7 @@ jobs:
       with:
         name: slack-archives-${{ github.run_number }}
         path: |
-          archives/*.zip
-          archives/archiver.log
-          archives/checkpoint.json
+          archives/*
         retention-days: 30
     
     # - name: Upload to cloud storage (optional)
