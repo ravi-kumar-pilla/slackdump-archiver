@@ -15,7 +15,7 @@ on:
         required: false
         type: string
       channels:
-        description: 'Specific channels to archive (comma-separated)'
+        description: 'Specific slack channel ids (e.g., C03RKP2LW62) to archive (comma-separated)'
         required: false
         type: string
 
